@@ -210,54 +210,81 @@ top: 0; left: 0; bottom: 0; right: 0;
                             }
                         });
 
-                        video.addEventListener('touchmove', (event) => {
+                        // Touch gestures: 1 finger = orbit (left button); 2 fingers = pan
+                        // (right button) + pinch zoom (wheel). Single-touch previously mapped
+                        // only to the left button, so iPad users could orbit but not pan/zoom.
+                        let touchMode = 0; // 0 = none, 1 = orbit (button 0), 2 = pan/zoom (button 2)
+                        let pinchPrevDist = 0;
+                        function wsSend(obj) {
+                            if (ws.readyState == WebSocket.OPEN) {
+                                ws.send(JSON.stringify(obj));
+                            }
+                        }
+                        function touchMoveTo(clientX, clientY) {
                             let rect = video.getBoundingClientRect();
-                            let x = (event.targetTouches[0].clientX - rect.left) / (rect.right - rect.left);
-                            let y = (event.targetTouches[0].clientY - rect.top) / (rect.bottom - rect.top);
-                            const msg = {
-                                type: "event",
-                                eventType: "mousemove",
-                                x: x,
-                                y: y
-                            };
-                            if (ws.readyState == WebSocket.OPEN)
-                            {
-                                ws.send(JSON.stringify(msg));
-                            }
-                        });
+                            let x = (clientX - rect.left) / (rect.right - rect.left);
+                            let y = (clientY - rect.top) / (rect.bottom - rect.top);
+                            wsSend({ type: "event", eventType: "mousemove", x: x, y: y });
+                        }
+                        function touchSpan(a, b) {
+                            let dx = a.clientX - b.clientX;
+                            let dy = a.clientY - b.clientY;
+                            return Math.sqrt(dx * dx + dy * dy);
+                        }
+                        function endTouch() {
+                            if (touchMode == 1) { wsSend({ type: "event", eventType: "mouseup", button: 0 }); }
+                            else if (touchMode == 2) { wsSend({ type: "event", eventType: "mouseup", button: 2 }); }
+                            touchMode = 0;
+                            pinchPrevDist = 0;
+                        }
                         video.addEventListener('touchstart', (event) => {
-                            const msg = {
-                                type: "event",
-                                eventType: "mousedown",
-                                button: 0
-                            };
-                            if (ws.readyState == WebSocket.OPEN)
-                            {
-                                ws.send(JSON.stringify(msg));
+                            event.preventDefault();
+                            if (event.touches.length >= 2) {
+                                // entering 2-finger pan/zoom: release any orbit press first
+                                if (touchMode == 1) { wsSend({ type: "event", eventType: "mouseup", button: 0 }); }
+                                if (touchMode != 2) {
+                                    wsSend({ type: "event", eventType: "mousedown", button: 2 });
+                                    touchMode = 2;
+                                }
+                                pinchPrevDist = touchSpan(event.touches[0], event.touches[1]);
+                            } else if (event.touches.length == 1 && touchMode == 0) {
+                                wsSend({ type: "event", eventType: "mousedown", button: 0 });
+                                touchMode = 1;
                             }
-                        });
+                        }, { passive: false });
+                        video.addEventListener('touchmove', (event) => {
+                            event.preventDefault();
+                            if (event.touches.length >= 2 && touchMode == 2) {
+                                // pan: drag the right button by the two-finger centroid
+                                let cx = (event.touches[0].clientX + event.touches[1].clientX) * 0.5;
+                                let cy = (event.touches[0].clientY + event.touches[1].clientY) * 0.5;
+                                touchMoveTo(cx, cy);
+                                // pinch: map distance change to a wheel zoom (server inverts deltaY,
+                                // so fingers spreading apart -> negative deltaY -> zoom in)
+                                let dist = touchSpan(event.touches[0], event.touches[1]);
+                                if (pinchPrevDist > 0 && dist != pinchPrevDist) {
+                                    wsSend({ type: "event", eventType: "mousewheel", deltaX: 0, deltaY: -(dist - pinchPrevDist) * 4.0 });
+                                }
+                                pinchPrevDist = dist;
+                            } else if (event.touches.length == 1 && touchMode == 1) {
+                                touchMoveTo(event.targetTouches[0].clientX, event.targetTouches[0].clientY);
+                            }
+                        }, { passive: false });
                         video.addEventListener('touchend', (event) => {
-                            const msg = {
-                                type: "event",
-                                eventType: "mouseup",
-                                button: 0
-                            };
-                            if (ws.readyState == WebSocket.OPEN)
-                            {
-                                ws.send(JSON.stringify(msg));
+                            event.preventDefault();
+                            if (event.touches.length == 0) {
+                                endTouch();
+                            } else if (event.touches.length == 1 && touchMode == 2) {
+                                // dropped from 2 fingers to 1: end pan (lift fully then tap to orbit)
+                                wsSend({ type: "event", eventType: "mouseup", button: 2 });
+                                touchMode = 0;
+                                pinchPrevDist = 0;
                             }
-                        });
+                        }, { passive: false });
                         video.addEventListener('touchcancel', (event) => {
-                            const msg = {
-                                type: "event",
-                                eventType: "mouseup",
-                                button: 0
-                            };
-                            if (ws.readyState == WebSocket.OPEN)
-                            {
-                                ws.send(JSON.stringify(msg));
-                            }
-                        });
+                            event.preventDefault();
+                            endTouch();
+                        }, { passive: false });
 
                         const userAgent = navigator.userAgent;
                         if (userAgent.includes('Safari') && !userAgent.includes('Chrome'))

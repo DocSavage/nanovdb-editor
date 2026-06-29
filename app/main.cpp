@@ -41,7 +41,32 @@ struct NanoVDBEditorArgs : public argparse::Args
     int& instance_count = kwarg("instance-count", "Number of headless instances to launch").set_default(1);
     int& device_index = kwarg("d,device", "Vulkan device index").set_default(0);
     std::string& shader_name = kwarg("shader", "Shader name to use").set_default("");
+    std::string& volume_name =
+        kwarg("name", "Volume name shown in the editor scene list (default: input file basename)").set_default("");
 };
+
+// The volume shown in the editor's scene list is keyed by this name. Default to the
+// input file's basename (sans directory/extension) instead of a hardcoded "dragon",
+// or use an explicit --name override.
+static std::string derive_volume_name(const std::string& override_name, const std::string& input_file)
+{
+    if (!override_name.empty())
+    {
+        return override_name;
+    }
+    std::string base = input_file;
+    size_t slash = base.find_last_of("/\\");
+    if (slash != std::string::npos)
+    {
+        base = base.substr(slash + 1);
+    }
+    size_t dot = base.find_last_of('.');
+    if (dot != std::string::npos)
+    {
+        base = base.substr(0, dot);
+    }
+    return base.empty() ? std::string("dragon") : base;
+}
 
 int main(int argc, char* argv[])
 {
@@ -81,6 +106,9 @@ int main(int argc, char* argv[])
     printf("Vulkan device index: %d\n", args.device_index);
     printf("Shader name: '%s'\n", args.shader_name.c_str());
 
+    const std::string volume_name = derive_volume_name(args.volume_name, args.input_file);
+    printf("Volume name: '%s'\n", volume_name.c_str());
+
     pnanovdb_editor_config_t config = {};
     config.ip_address = args.ip_address.c_str();
     config.port = args.port;
@@ -113,7 +141,7 @@ int main(int argc, char* argv[])
         pnanovdb_compute_array_t* data_nanovdb = compute.load_nanovdb(file);
 
         pnanovdb_editor_token_t* scene_main = editor.get_token("main");
-        pnanovdb_editor_token_t* volume_token = editor.get_token("dragon");
+        pnanovdb_editor_token_t* volume_token = editor.get_token(volume_name.c_str());
 
         editor.add_nanovdb_2(&editor, scene_main, volume_token, data_nanovdb);
 
@@ -175,7 +203,7 @@ int main(int argc, char* argv[])
             inst.nanovdb_array = inst.compute.load_nanovdb(file);
 
             pnanovdb_editor_token_t* scene_token = inst.editor.get_token("main");
-            pnanovdb_editor_token_t* volume_token = inst.editor.get_token("dragon");
+            pnanovdb_editor_token_t* volume_token = inst.editor.get_token(volume_name.c_str());
             inst.editor.add_nanovdb_2(&inst.editor, scene_token, volume_token, inst.nanovdb_array);
 
             if (!args.shader_name.empty())
@@ -226,7 +254,7 @@ int main(int argc, char* argv[])
                 inst.nanovdb_array = inst.compute.load_nanovdb(file);
 
                 pnanovdb_editor_token_t* scene_token = inst.editor.get_token("main");
-                pnanovdb_editor_token_t* volume_token = inst.editor.get_token("dragon");
+                pnanovdb_editor_token_t* volume_token = inst.editor.get_token(volume_name.c_str());
                 inst.editor.add_nanovdb_2(&inst.editor, scene_token, volume_token, inst.nanovdb_array);
 
                 inst.compute.destroy_array(inst.nanovdb_array);
